@@ -1,0 +1,50 @@
+// Hack CPU
+// Uses built-in ARegister, DRegister, ALU, and PC chips.
+CHIP CPU {
+    IN inM[16], instruction[16], reset;
+    OUT outM[16], writeM, addressM[15], pc[15];
+
+    PARTS:
+    Not(in=instruction[15], out=isAInstruction);
+    And(a=instruction[15], b=instruction[5], out=destA);
+    Or(a=isAInstruction, b=destA, out=loadA);
+    Mux16(a=instruction, b=aluOut, sel=instruction[15], out=aInput);
+    ARegister(in=aInput, load=loadA, out=aReg);
+
+    And(a=instruction[15], b=instruction[4], out=loadD);
+    DRegister(in=aluOut, load=loadD, out=dReg);
+
+    Mux16(a=aReg, b=inM, sel=instruction[12], out=aluY);
+    ALU(x=dReg, y=aluY, zx=instruction[11], nx=instruction[10],
+        zy=instruction[9], ny=instruction[8], f=instruction[7],
+        no=instruction[6], out=aluOut, zr=zr, ng=ng);
+
+    Or16(a=aluOut, b=false, out=outM);
+    And(a=instruction[15], b=instruction[3], out=writeM);
+    And16(a=aReg, b[0..15]=true, out[0..14]=addressM, out[15]=unusedAddressBit);
+
+    // Jump logic: jump if (JGT and positive) or (JEQ and zero) or (JLT and negative),
+    // with combinations of jump bits covering GE, LE, NE, and JMP.
+    Not(in=zr, out=notZero);
+    Not(in=ng, out=notNegative);
+    And(a=notNegative, b=notZero, out=positive);
+    And(a=instruction[0], b=positive, out=jumpGT);
+    And(a=instruction[1], b=zr, out=jumpEQ);
+    And(a=instruction[2], b=ng, out=jumpLT);
+    Or(a=jumpGT, b=jumpEQ, out=jump1);
+    Or(a=jump1, b=jumpLT, out=jump2);
+
+    // Any jump bits set? If multiple bits are set, the individual conditions above
+    // are combined by checking each comparison against its corresponding bit.
+    And(a=instruction[0], b=positive, out=gtBit);
+    And(a=instruction[1], b=zr, out=eqBit);
+    And(a=instruction[2], b=ng, out=ltBit);
+    Or(a=gtBit, b=eqBit, out=cmpA);
+    Or(a=cmpA, b=ltBit, out=cmpB);
+    Or(a=instruction[0], b=instruction[1], out=jumpBits01);
+    Or(a=jumpBits01, b=instruction[2], out=jumpBits);
+    And(a=jumpBits, b=cmpB, out=jumpCondition);
+    And(a=instruction[15], b=jumpCondition, out=takeJump);
+
+    PC(in=aReg, load=takeJump, inc=true, reset=reset, out=pc);
+}
